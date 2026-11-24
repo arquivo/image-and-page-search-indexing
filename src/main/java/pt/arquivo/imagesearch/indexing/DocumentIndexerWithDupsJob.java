@@ -8,7 +8,6 @@ import org.apache.hadoop.util.ToolRunner;
 import pt.arquivo.imagesearch.indexing.data.*;
 import pt.arquivo.imagesearch.indexing.data.serializers.InlinkSerializer;
 
-import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.fs.FileSystem;
 import org.apache.hadoop.fs.Path;
@@ -26,12 +25,14 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import pt.arquivo.imagesearch.indexing.processors.DocumentInformationExtractor;
-import pt.arquivo.imagesearch.indexing.utils.AlternativeFileUtils;
 import pt.arquivo.imagesearch.indexing.utils.ImageSearchIndexingUtil;
+import pt.arquivo.imagesearch.indexing.utils.ResumableHttpInputStream;
 import pt.arquivo.imagesearch.indexing.utils.WARCInformationParser;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.HashMap;
@@ -80,6 +81,7 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
     public enum DOCUMENT_COUNTERS {
         WARCS,
         WARCS_DOWNLOAD_ERROR,
+        WARCS_DOWNLOAD_RETRIES,
 
         WARCS_FAILED,
 
@@ -164,6 +166,7 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         public String collection;
         DocumentInformationExtractor indexer;
         private String warcFileTempBaseDir;
+        private final ResumableHttpInputStream.Options downloadOptions = new ResumableHttpInputStream.Options();
         
 
         @Override
@@ -185,13 +188,20 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
             if (!dir.exists()) {
                 dir.mkdirs();
             }
+            // transfer settings; the defaults can be changed in the job configuration
+            downloadOptions.maxFailures = config.getInt("warc.download.max.failures", downloadOptions.maxFailures);
+            downloadOptions.backoffBaseMs = config.getLong("warc.download.backoff.base.ms", downloadOptions.backoffBaseMs);
+            downloadOptions.backoffMaxMs = config.getLong("warc.download.backoff.max.ms", downloadOptions.backoffMaxMs);
+            downloadOptions.connectTimeoutMs = config.getInt("warc.download.connect.timeout.ms", downloadOptions.connectTimeoutMs);
+            downloadOptions.readTimeoutMs = config.getInt("warc.download.read.timeout.ms", downloadOptions.readTimeoutMs);
+            downloadOptions.chunkBytes = config.getLong("warc.download.chunk.mb", downloadOptions.chunkBytes / (1024 * 1024)) * 1024 * 1024;
             indexer = new DocumentInformationExtractor(collection, context);
         }
 
         /**
          * First stage hadoop processing
          * <p>
-         * Downloads the (W)ARC locally and processes it into all required metadata.
+         * Reads the (W)ARC over HTTP as a stream, resuming dropped connections, and processes it into all required metadata.
          * Entries are written into their corresponding SURT entries
          *
          * @param key     Hadoop key (not required at this stage)
@@ -214,34 +224,30 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
                 }
                 String[] surl = url.getPath().split("/");
                 String arcName = surl[surl.length - 1];
-                String filename = warcFileTempBaseDir + "/" + System.currentTimeMillis() + "_" + arcName;
 
-                try {
-                    long fileSize = ImageSearchIndexingUtil.getFileSize(url);
-                    //ImageSearchIndexingUtil.saveFile(url, filename);
-                    File dest = new File(filename);
-
-                    // download and parse WARC locally to avoid problems when streaming from remote server
-                    AlternativeFileUtils.copyURLToFile(url, dest, 1000 * 120, 1000 * 60);
-                    dest = new File(filename);
-                    if (fileSize != dest.length()) {
-                        long localFileSize = dest.length();
-                        FileUtils.deleteQuietly(dest);
-                        throw new IOException("Incomplete file: Local file and remote file have different sizes. Remote URL: " + url + " Remote file size: " + fileSize + " Local file name: " + filename + " Local file size: " + localFileSize);
+                // The (W)ARC is read as it arrives, nothing is stored locally: a dropped connection is resumed from the byte where it
+                // stopped, and the task only fails (so Hadoop retries it) if the transfer cannot be completed.
+                try (InputStream in = ImageSearchIndexingUtil.openStream(url, downloadOptions, new ResumableHttpInputStream.Listener() {
+                    @Override
+                    public void onRetry(long position, int failuresInARow, IOException cause) {
+                        context.getCounter(DOCUMENT_COUNTERS.WARCS_DOWNLOAD_RETRIES).increment(1);
                     }
-                } catch (IOException e) {
-                    logger.error(e.getMessage(), e);
+
+                    @Override
+                    public void onProgress(long position) {
+                        context.progress();
+                    }
+                })) {
+                    indexer.parseRecord(arcName, in);
+                } catch (UncheckedIOException e) {
+                    logger.error("Error downloading WARC: " + arcURL + " " + e.getMessage(), e);
                     context.getCounter(DOCUMENT_COUNTERS.WARCS_DOWNLOAD_ERROR).increment(1);
-                    File dest = new File(filename);
-                    FileUtils.deleteQuietly(dest);
+                    throw e.getCause();
+                } catch (IOException e) {
+                    logger.error("Error downloading WARC: " + arcURL + " " + e.getMessage(), e);
+                    context.getCounter(DOCUMENT_COUNTERS.WARCS_DOWNLOAD_ERROR).increment(1);
                     throw e;
                 }
-                File dest = new File(filename);
-                logger.info("(W)ARC downloaded: " + dest.getAbsolutePath());
-
-                indexer.parseRecord(arcName, dest.getPath());
-                FileUtils.deleteQuietly(dest);
-
             }
         }
 

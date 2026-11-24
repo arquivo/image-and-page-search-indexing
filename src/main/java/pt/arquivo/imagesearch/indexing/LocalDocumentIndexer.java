@@ -1,6 +1,5 @@
 package pt.arquivo.imagesearch.indexing;
 
-import org.apache.commons.io.FileUtils;
 import org.apache.hadoop.mapreduce.*;
 import org.apache.log4j.BasicConfigurator;
 import org.apache.log4j.Level;
@@ -16,6 +15,8 @@ import com.google.gson.GsonBuilder;
 
 import pt.arquivo.imagesearch.indexing.data.TextDocumentData;
 import pt.arquivo.imagesearch.indexing.data.serializers.TextDocumentDataSerializer;
+import pt.arquivo.imagesearch.indexing.utils.ImageSearchIndexingUtil;
+import pt.arquivo.imagesearch.indexing.utils.ResumableHttpInputStream;
 import pt.arquivo.imagesearch.indexing.utils.TextQualityChecker;
 
 import java.io.*;
@@ -62,16 +63,19 @@ public class LocalDocumentIndexer {
 
             String[] surl = url.getPath().split("/");
             String arcName = surl[surl.length - 1];
-            String filename = System.currentTimeMillis() + "_" + arcName;
-            File dest = new File("/tmp/" + filename);
 
-            try {
-                FileUtils.copyURLToFile(url, dest);
-                indexer.parseRecord(arcName, dest.getPath());
-            } catch (IOException e) {
-                logger.error("Error downloading file: " + arcURL);
+            // read as a stream, as in DocumentIndexerWithDupsJob: nothing is copied locally and a dropped connection is resumed
+            try (InputStream in = ImageSearchIndexingUtil.openStream(url, new ResumableHttpInputStream.Options(), new ResumableHttpInputStream.Listener() {
+                @Override
+                public void onRetry(long position, int failuresInARow, IOException cause) {
+                    indexer.getCounter(DocumentIndexerWithDupsJob.DOCUMENT_COUNTERS.WARCS_DOWNLOAD_RETRIES).increment(1);
+                }
+            })) {
+                indexer.parseRecord(arcName, in);
+            } catch (IOException | UncheckedIOException e) {
+                indexer.getCounter(DocumentIndexerWithDupsJob.DOCUMENT_COUNTERS.WARCS_DOWNLOAD_ERROR).increment(1);
+                logger.error("Error reading file: " + arcURL + " " + e.getMessage());
             }
-            FileUtils.deleteQuietly(dest);
         }
 
         

@@ -203,6 +203,26 @@ public class DocumentInformationExtractor implements InformationExtractor {
     }
 
     /**
+     * Parses a (W)ARC that arrives as a stream, read once from start to end (nothing is stored locally). The kind of file is
+     * taken from its name, as in {@link #parseRecord(String, String)}.
+     *
+     * @param arcName (W)ARC name
+     * @param in      the file from its first byte; the caller closes it
+     * @throws java.io.UncheckedIOException if the transfer of the file failed for good
+     */
+    public void parseRecord(String arcName, java.io.InputStream in) {
+        if (arcName.endsWith("warc.gz") || arcName.endsWith("warc")) {
+            ImageSearchIndexingUtil.readWarcRecords(arcName, in, this, (record) -> {
+                parseWarcRecord(record, arcName);
+            });
+        } else {
+            ImageSearchIndexingUtil.readArcRecords(arcName, in, this, record -> {
+                parseArcRecord(record, arcName);
+            });
+        }
+    }
+
+    /**
      * Parse a WARC record
      *
      * @param warcName WARC name

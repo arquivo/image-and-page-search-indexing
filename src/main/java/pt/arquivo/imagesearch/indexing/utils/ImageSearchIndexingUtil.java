@@ -75,7 +75,32 @@ public class ImageSearchIndexingUtil {
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED).increment(1);
             return;
         }
+        readArcRecords(reader, arcURL, true, context, consumer);
+    }
 
+    /**
+     * Same as {@link #readArcRecords(String, InformationExtractor, Consumer)} for an ARC that arrives as a stream, read once from
+     * start to end. If the stream fails with a {@link ResumableHttpInputStream.DownloadException} the failure is thrown (as an
+     * {@link UncheckedIOException}) so that the task fails, instead of being taken for a broken ARC and leaving a partial result.
+     *
+     * @param arcName ARC name
+     * @param in      the ARC, from its first byte; the caller closes it
+     */
+    public static void readArcRecords(String arcName, InputStream in, InformationExtractor context, Consumer<ARCRecord> consumer) {
+        logger.debug("Reading ARC records for: " + arcName);
+        ArchiveReader reader;
+        try {
+            reader = ARCReaderFactory.get(arcName, in, true);
+        } catch (Exception e) {
+            throwIfDownloadFailure(e);
+            context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED).increment(1);
+            logger.error("Exception starting reading ARC " + arcName, e);
+            return;
+        }
+        readArcRecords(reader, arcName, false, context, consumer);
+    }
+
+    private static void readArcRecords(ArchiveReader reader, String arcURL, boolean deleteFileOnFailure, InformationExtractor context, Consumer<ARCRecord> consumer) {
         int records = 0;
         int errors = 0;
 
@@ -98,6 +123,7 @@ public class ImageSearchIndexingUtil {
                     consumer.accept(record);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_READ).increment(1);
                 } catch (RuntimeException e) {
+                    throwIfDownloadFailure(e);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_FAILED).increment(1);
                     logger.error("Exception reading (W)ARC record", e);
                     errors++;
@@ -119,10 +145,12 @@ public class ImageSearchIndexingUtil {
 
             }
         } catch (RuntimeException e) {
+            throwIfDownloadFailure(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED_STREAM).increment(1);
             logger.error("Exception reading ARC bytes, WARCNAME: " + arcURL + " " + e.getMessage());
             if (!e.getMessage().startsWith("Retried") && !e.getMessage().startsWith("java.util.zip.ZipException: Corrupt GZIP trailer") && !e.getMessage().startsWith("(Record start") && !e.getMessage().startsWith("java.io.IOException: Record STARTING at")){
-                FileUtils.deleteQuietly(new File(arcURL));
+                if (deleteFileOnFailure)
+                    FileUtils.deleteQuietly(new File(arcURL));
                 throw e;
             }
 
@@ -163,6 +191,42 @@ public class ImageSearchIndexingUtil {
             logger.error("Exception starting reading WARC", e);
             return;
         }
+        readWarcRecords(reader, warcURL, true, context, consumer);
+    }
+
+    /**
+     * Same as {@link #readWarcRecords(String, InformationExtractor, Consumer)} for a WARC that arrives as a stream, read once from
+     * start to end, so that nothing has to be stored locally. If the stream fails with a
+     * {@link ResumableHttpInputStream.DownloadException} the failure is thrown (as an {@link UncheckedIOException}) so that the
+     * task fails, instead of being taken for a broken WARC and leaving a partial result.
+     *
+     * @param warcName WARC name
+     * @param in       the WARC, from its first byte; the caller closes it
+     */
+    public static void readWarcRecords(String warcName, InputStream in, InformationExtractor context, Consumer<WARCRecordResponseEncapsulated> consumer) {
+        logger.debug("Reading WARC records for: " + warcName);
+        ArchiveReader reader;
+        try {
+            reader = WARCReaderFactory.get(warcName, in, true);
+        } catch (Exception e) {
+            throwIfDownloadFailure(e);
+            context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED).increment(1);
+            logger.error("Exception starting reading WARC " + warcName, e);
+            return;
+        }
+        readWarcRecords(reader, warcName, false, context, consumer);
+    }
+
+    /** Throws the download failure, if that is what the exception (or one of its causes) is. */
+    static void throwIfDownloadFailure(Throwable t) {
+        int depth = 0;
+        for (Throwable c = t; c != null && depth < 12; c = c.getCause(), depth++) {
+            if (c instanceof ResumableHttpInputStream.DownloadException)
+                throw new UncheckedIOException((IOException) c);
+        }
+    }
+
+    private static void readWarcRecords(ArchiveReader reader, String warcURL, boolean deleteFileOnFailure, InformationExtractor context, Consumer<WARCRecordResponseEncapsulated> consumer) {
         int records = 0;
         int errors = 0;
         reader.setStrict(true);
@@ -179,15 +243,18 @@ public class ImageSearchIndexingUtil {
                     if (record != null)
                         consumer.accept(record);
                 } catch (RuntimeException re) {
+                    throwIfDownloadFailure(re);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_FAILED).increment(1);
                     errors++;
                     logger.error("Exception reading WARC record, skipping it, WARCNAME: " + warcURL, re);
                 }
             }
         } catch (RuntimeException e) {
+            throwIfDownloadFailure(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORD_NEXT_FAILED).increment(1);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED_STREAM).increment(1);
-            FileUtils.deleteQuietly(new File(warcURL));
+            if (deleteFileOnFailure)
+                FileUtils.deleteQuietly(new File(warcURL));
             logger.error("Exception reading WARC bytes after " + records + " records, rest of the file skipped, WARCNAME: " + warcURL + " " + e.getMessage());
         }
 
@@ -409,6 +476,21 @@ public class ImageSearchIndexingUtil {
      * @param url URL from which to get the size
      * @return File size under URL
      */
+    /**
+     * Opens a (W)ARC for reading as a stream. HTTP(S) files are read with {@link ResumableHttpInputStream}, which resumes after a
+     * dropped connection; any other kind of URL (file:, jar:) is opened directly.
+     *
+     * @param url      location of the file
+     * @param options  transfer settings for HTTP(S)
+     * @param listener told about retries and progress; may be null
+     */
+    public static InputStream openStream(URL url, ResumableHttpInputStream.Options options, ResumableHttpInputStream.Listener listener) throws IOException {
+        String protocol = url.getProtocol();
+        if (protocol.equals("http") || protocol.equals("https"))
+            return new ResumableHttpInputStream(url, options, listener);
+        return url.openStream();
+    }
+
     public static long getFileSize(URL url) {
         URLConnection conn = null;
         try {
