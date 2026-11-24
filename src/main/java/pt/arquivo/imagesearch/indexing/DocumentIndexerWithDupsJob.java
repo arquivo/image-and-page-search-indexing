@@ -82,6 +82,7 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         WARCS,
         WARCS_DOWNLOAD_ERROR,
         WARCS_DOWNLOAD_RETRIES,
+        MAP_FLUSHES,
 
         WARCS_FAILED,
 
@@ -167,6 +168,8 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         DocumentInformationExtractor indexer;
         private String warcFileTempBaseDir;
         private final ResumableHttpInputStream.Options downloadOptions = new ResumableHttpInputStream.Options();
+        /** Estimated size of the documents held in memory (not heap bytes) at which the mapper writes them out. */
+        static final long DEFAULT_FLUSH_THRESHOLD_BYTES = 256L * 1024 * 1024;
         
 
         @Override
@@ -196,6 +199,7 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
             downloadOptions.readTimeoutMs = config.getInt("warc.download.read.timeout.ms", downloadOptions.readTimeoutMs);
             downloadOptions.chunkBytes = config.getLong("warc.download.chunk.mb", downloadOptions.chunkBytes / (1024 * 1024)) * 1024 * 1024;
             indexer = new DocumentInformationExtractor(collection, context);
+            indexer.setFlushHandler(config.getLong("warc.flush.threshold.bytes", DEFAULT_FLUSH_THRESHOLD_BYTES), () -> flush(context));
         }
 
         /**
@@ -253,7 +257,9 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
 
 
         /**
-         * So, results are only written at Hadoop cleanup stage (after all maps are finished) so that fewer duplicates are sent to the next stage
+         * Results are written when the mapper finishes, so that fewer duplicates are sent to the next stage, and earlier only
+         * when the documents held in memory reach {@code warc.flush.threshold.bytes} (see {@link #flush}), so that a very large
+         * (W)ARC does not need all its documents in memory at once.
          *
          * @param context Hadoop context which will contain all the processed metadata
          * @throws IOException          error writing to Hadoop context
@@ -263,33 +269,43 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         protected void cleanup(Context context) throws IOException, InterruptedException {
             logger.info("Cleanup");
             super.cleanup(context);
-            for (java.util.Map.Entry<String, TextDocumentData> entry : indexer.getEntries().entrySet()) {
-                
-                TextDocumentData value = entry.getValue();
-                try {
-                    for (String surt : value.getSurts()) {
-                        context.write(new Text(surt), new TextDocumentDataOutlinkPair(value, null));
-                    }
-                    for (Outlink outlink : value.getOutlinks().keySet()) {
-                        context.write(new Text(outlink.getSurt()), new TextDocumentDataOutlinkPair(null, outlink));
-                    }
-                } catch (IOException | InterruptedException e) {
-                    logger.error("Error writing output", e);
+            writeEntries(context, false);
+            indexer.clearEntries();
+        }
+
+        /**
+         * Writes the documents held so far and forgets them. The reducer merges documents of the same content that arrive in
+         * different flushes, as it does when the same page comes from different (W)ARCs. A failure to write fails the task.
+         */
+        private void flush(Context context) {
+            context.getCounter(DOCUMENT_COUNTERS.MAP_FLUSHES).increment(1);
+            writeEntries(context, true);
+            indexer.clearEntries();
+            context.progress();
+        }
+
+        private void writeEntries(Context context, boolean failOnError) {
+            for (TextDocumentData value : indexer.getEntries().values())
+                writeDocument(context, value, failOnError);
+            for (TextDocumentData value : indexer.getEntriesRedirect().values())
+                writeDocument(context, value, failOnError);
+        }
+
+        private void writeDocument(Context context, TextDocumentData value, boolean failOnError) {
+            try {
+                for (String surt : value.getSurts()) {
+                    context.write(new Text(surt), new TextDocumentDataOutlinkPair(value, null));
                 }
-            }
-            for (java.util.Map.Entry<String, TextDocumentData> entry : indexer.getEntriesRedirect().entrySet()) {
-                
-                TextDocumentData value = entry.getValue();
-                try {
-                    for (String surt : value.getSurts()) {
-                        context.write(new Text(surt), new TextDocumentDataOutlinkPair(value, null));
-                    }
-                    for (Outlink outlink : value.getOutlinks().keySet()) {
-                        context.write(new Text(outlink.getSurt()), new TextDocumentDataOutlinkPair(null, outlink));
-                    }
-                } catch (IOException | InterruptedException e) {
-                    logger.error("Error writing output", e);
+                for (Outlink outlink : value.getOutlinks().keySet()) {
+                    context.write(new Text(outlink.getSurt()), new TextDocumentDataOutlinkPair(null, outlink));
                 }
+            } catch (IOException | InterruptedException e) {
+                if (failOnError) {
+                    if (e instanceof InterruptedException)
+                        Thread.currentThread().interrupt();
+                    throw new ImageSearchIndexingUtil.OutputWriteException("Error writing output", e);
+                }
+                logger.error("Error writing output", e);
             }
         }
     }
@@ -330,8 +346,9 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
                             docDatas.put(newDoc.getDigestContent(), newDoc);
                         } else {
                             TextDocumentData docData = docDatas.get(newDoc.getDigestContent());
-                            docData = TextDocumentData.merge(docData, newDoc);
-                            
+                            // merge returns the document with the earliest capture, which is not always the first argument:
+                            // keep the result, or what the other document brought is lost
+                            docDatas.put(newDoc.getDigestContent(), TextDocumentData.merge(docData, newDoc));
                         }
                     }
                     if (newDocdata.getOutlink() != null) {
@@ -518,7 +535,8 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
             outputMode = OUTPUT_MODE.valueOf(args[6]);
         }
 
-        Configuration conf = new Configuration();
+        // the configuration the job was started with (generic options, settings such as warc.flush.threshold.bytes)
+        Configuration conf = getConf() == null ? new Configuration() : new Configuration(getConf());
         conf.set("collection", collection);
         conf.set("warcFileTempBaseDir", warcFileTempBaseDir);
 

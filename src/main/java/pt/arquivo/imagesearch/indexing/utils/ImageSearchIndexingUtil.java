@@ -92,7 +92,7 @@ public class ImageSearchIndexingUtil {
         try {
             reader = ARCReaderFactory.get(arcName, in, true);
         } catch (Exception e) {
-            throwIfDownloadFailure(e);
+            throwIfFatal(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED).increment(1);
             logger.error("Exception starting reading ARC " + arcName, e);
             return;
@@ -123,7 +123,7 @@ public class ImageSearchIndexingUtil {
                     consumer.accept(record);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_READ).increment(1);
                 } catch (RuntimeException e) {
-                    throwIfDownloadFailure(e);
+                    throwIfFatal(e);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_FAILED).increment(1);
                     logger.error("Exception reading (W)ARC record", e);
                     errors++;
@@ -145,7 +145,7 @@ public class ImageSearchIndexingUtil {
 
             }
         } catch (RuntimeException e) {
-            throwIfDownloadFailure(e);
+            throwIfFatal(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED_STREAM).increment(1);
             logger.error("Exception reading ARC bytes, WARCNAME: " + arcURL + " " + e.getMessage());
             if (!e.getMessage().startsWith("Retried") && !e.getMessage().startsWith("java.util.zip.ZipException: Corrupt GZIP trailer") && !e.getMessage().startsWith("(Record start") && !e.getMessage().startsWith("java.io.IOException: Record STARTING at")){
@@ -209,7 +209,7 @@ public class ImageSearchIndexingUtil {
         try {
             reader = WARCReaderFactory.get(warcName, in, true);
         } catch (Exception e) {
-            throwIfDownloadFailure(e);
+            throwIfFatal(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED).increment(1);
             logger.error("Exception starting reading WARC " + warcName, e);
             return;
@@ -217,12 +217,24 @@ public class ImageSearchIndexingUtil {
         readWarcRecords(reader, warcName, false, context, consumer);
     }
 
-    /** Throws the download failure, if that is what the exception (or one of its causes) is. */
-    static void throwIfDownloadFailure(Throwable t) {
+    /**
+     * The output of the task could not be written. Thrown through the record loops, which otherwise count a failure while
+     * handling a record as a bad record and carry on, so that the task fails instead of silently losing documents.
+     */
+    public static class OutputWriteException extends RuntimeException {
+        public OutputWriteException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** Throws the download failure or the output failure, if that is what the exception (or one of its causes) is. */
+    static void throwIfFatal(Throwable t) {
         int depth = 0;
         for (Throwable c = t; c != null && depth < 12; c = c.getCause(), depth++) {
             if (c instanceof ResumableHttpInputStream.DownloadException)
                 throw new UncheckedIOException((IOException) c);
+            if (c instanceof OutputWriteException)
+                throw (OutputWriteException) c;
         }
     }
 
@@ -243,14 +255,14 @@ public class ImageSearchIndexingUtil {
                     if (record != null)
                         consumer.accept(record);
                 } catch (RuntimeException re) {
-                    throwIfDownloadFailure(re);
+                    throwIfFatal(re);
                     context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORDS_FAILED).increment(1);
                     errors++;
                     logger.error("Exception reading WARC record, skipping it, WARCNAME: " + warcURL, re);
                 }
             }
         } catch (RuntimeException e) {
-            throwIfDownloadFailure(e);
+            throwIfFatal(e);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.RECORD_NEXT_FAILED).increment(1);
             context.getCounter(ImageIndexerWithDupsJob.IMAGE_COUNTERS.WARCS_FAILED_STREAM).increment(1);
             if (deleteFileOnFailure)

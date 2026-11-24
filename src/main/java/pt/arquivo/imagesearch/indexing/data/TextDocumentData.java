@@ -682,6 +682,27 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
         }
     }
 
+    /**
+     * Rough size of the document in memory, in bytes: the text it holds (two bytes per character, as Java strings) and a fixed
+     * amount for each outlink and inlink. Meant for deciding when a mapper has buffered enough, not for accounting.
+     */
+    public long estimatedBytes() {
+        long bytes = 1_000;
+        bytes += textBytes(content) + textBytes(title) + textBytes(metadata) + textBytes(urlTokens) + textBytes(urls) + textBytes(surts)
+                + textBytes(host) + textBytes(urlTimestamp);
+        bytes += 400L * ((outlinks == null ? 0 : outlinks.size()) + (inlinksInternal == null ? 0 : inlinksInternal.size())
+                + (inlinksExternal == null ? 0 : inlinksExternal.size()));
+        return bytes;
+    }
+
+    private static long textBytes(java.util.List<String> texts) {
+        long bytes = 0;
+        if (texts != null)
+            for (String t : texts)
+                bytes += 2L * (t == null ? 0 : t.length()) + 48;
+        return bytes;
+    }
+
     public static TextDocumentData merge(TextDocumentData a, TextDocumentData b) {
         if (a == null) {
             return b;

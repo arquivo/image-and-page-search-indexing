@@ -267,6 +267,7 @@ public class DocumentInformationExtractor implements InformationExtractor {
             return;
         }
         parseTextRecord(record, warcName);
+        flushIfNeeded();
 
     }
 
@@ -355,6 +356,7 @@ public class DocumentInformationExtractor implements InformationExtractor {
                 getCounter(DOCUMENT_COUNTERS.RECORDS_TIKA_FAILED_DECODING).increment(1);
             }
         }
+        flushIfNeeded();
 
     }
 
@@ -968,6 +970,43 @@ public class DocumentInformationExtractor implements InformationExtractor {
         } else {
             entries.put(pageImageData.getDigestContent(), pageImageData);
         }
+        buffered(pageImageData);
+    }
+
+    private long bufferedBytes;
+    private long flushThresholdBytes = Long.MAX_VALUE;
+    private Runnable flushHandler;
+
+    /**
+     * Lets the owner of the extractor empty it while a (W)ARC is still being read: once the documents held in memory are
+     * estimated to take {@code thresholdBytes}, {@code handler} is run, and it is expected to write out {@link #getEntries()} and
+     * {@link #getEntriesRedirect()} and then call {@link #clearEntries()}. Documents of the same content that end up in two
+     * different flushes are merged by whoever receives them, as when the same page comes from two (W)ARCs. Without a handler
+     * everything is kept until the end, as before.
+     */
+    public void setFlushHandler(long thresholdBytes, Runnable handler) {
+        this.flushThresholdBytes = thresholdBytes;
+        this.flushHandler = handler;
+    }
+
+    /** Forgets the documents held so far (they have been written out) and starts counting again. */
+    public void clearEntries() {
+        entries.clear();
+        entriesRedirect.clear();
+        bufferedBytes = 0;
+    }
+
+    private void buffered(TextDocumentData added) {
+        bufferedBytes += added.estimatedBytes();
+    }
+
+    /**
+     * Runs the flush handler if enough has been buffered. Called between records, outside the error handling of the record
+     * parsing, so that a failure to write the output is not mistaken for a record that could not be parsed.
+     */
+    public void flushIfNeeded() {
+        if (flushHandler != null && bufferedBytes >= flushThresholdBytes)
+            flushHandler.run();
     }
 
     public void insertRedirectDocumentIndex(TextDocumentData pageImageData) {
@@ -980,6 +1019,7 @@ public class DocumentInformationExtractor implements InformationExtractor {
                 entriesRedirect.put(surt, pageImageData);
             }
         }
+        buffered(pageImageData);
     }
 
     /** Extensions of source code and style sheets, which are not worth indexing as text. */
