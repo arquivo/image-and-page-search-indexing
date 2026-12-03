@@ -27,6 +27,7 @@ import com.google.gson.GsonBuilder;
 import pt.arquivo.imagesearch.indexing.processors.DocumentInformationExtractor;
 import pt.arquivo.imagesearch.indexing.utils.ImageSearchIndexingUtil;
 import pt.arquivo.imagesearch.indexing.utils.ResumableHttpInputStream;
+import pt.arquivo.imagesearch.indexing.utils.SurtSecondarySort;
 import pt.arquivo.imagesearch.indexing.utils.WARCInformationParser;
 
 import java.io.File;
@@ -140,7 +141,9 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         REDUCE_NO_INLINKS,
         REDUCE_UNIQUE_PAGES,
         REDUCE_UNIQUE_INLINKS,
-        REDUCE_IGNORED_INLINKS
+        REDUCE_IGNORED_INLINKS,
+        REDUCE_INLINKS_NOT_READ,
+        REDUCE_DOCUMENTS_AFTER_INLINKS
         
     }
 
@@ -167,6 +170,8 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         public String collection;
         DocumentInformationExtractor indexer;
         private String warcFileTempBaseDir;
+        /** False only when the job extracts inlinks ({@link OUTPUT_MODE#INLINKS}), which keeps plain SURT keys. */
+        private boolean secondarySort = true;
         private final ResumableHttpInputStream.Options downloadOptions = new ResumableHttpInputStream.Options();
         /** Estimated size of the documents held in memory (not heap bytes) at which the mapper writes them out. */
         static final long DEFAULT_FLUSH_THRESHOLD_BYTES = 256L * 1024 * 1024;
@@ -183,6 +188,7 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
             //logger.setLevel(Level.DEBUG);
             Configuration config = context.getConfiguration();
             collection = config.get("collection");
+            secondarySort = !config.getBoolean("inlinksOnly", false);
             logger.debug(collection + "_Docs/docs/");
             this.collection = config.get("collection");
             this.warcFileTempBaseDir = config.get("warcFileTempBaseDir");
@@ -294,10 +300,10 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         private void writeDocument(Context context, TextDocumentData value, boolean failOnError) {
             try {
                 for (String surt : value.getSurts()) {
-                    context.write(new Text(surt), new TextDocumentDataOutlinkPair(value, null));
+                    context.write(documentKey(surt), new TextDocumentDataOutlinkPair(value, null));
                 }
                 for (Outlink outlink : value.getOutlinks().keySet()) {
-                    context.write(new Text(outlink.getSurt()), new TextDocumentDataOutlinkPair(null, outlink));
+                    context.write(inlinkKey(outlink.getSurt()), new TextDocumentDataOutlinkPair(null, outlink));
                 }
             } catch (IOException | InterruptedException e) {
                 if (failOnError) {
@@ -307,6 +313,15 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
                 }
                 logger.error("Error writing output", e);
             }
+        }
+
+        /** Documents and inlinks of a SURT are told apart in the key, so that the reducer receives the documents first. */
+        private Text documentKey(String surt) {
+            return secondarySort ? SurtSecondarySort.documentKey(surt) : new Text(surt);
+        }
+
+        private Text inlinkKey(String surt) {
+            return secondarySort ? SurtSecondarySort.inlinkKey(surt) : new Text(surt);
         }
     }
 
@@ -324,78 +339,120 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         }
 
         /**
-         * 
+         * Joins the documents of a SURT with the inlinks that point to it. The values arrive documents first (see
+         * {@link SurtSecondarySort}), so each inlink is matched against the documents as it is read and then forgotten: memory
+         * depends on the documents of the SURT, not on how many inlinks it has. A SURT without documents (a page that was not
+         * captured but is linked from millions of pages) is skipped as soon as the first inlink shows that there are none, and the
+         * inlinks are no longer read once every document has all the inlinks it can hold.
          *
          * @param key     SURT for that specific entry
-         * @param values  Page and inlinks for that SURT
+         * @param values  Page and inlinks for that SURT, the pages first
          * @param context Hadoop context
          */
         public void reduce(Text key, Iterable<Writable> values, Context context) throws IOException, InterruptedException {
             try {
-                HashMap<String, TextDocumentData> docDatas = new HashMap<>();
-                HashSet<Outlink> inlinks = new HashSet<>();
-                
-                for (Writable value: values) {
-                    context.getCounter(DOCUMENT_COUNTERS.REDUCE_TOTAL_RECORDS).increment(1);
-                    TextDocumentDataOutlinkPair newDocdata = (TextDocumentDataOutlinkPair) value;
-                    if (newDocdata.getTextDocumentData() != null) {
-                        TextDocumentData newDoc = new TextDocumentData(newDocdata.getTextDocumentData());
-                        context.getCounter(DOCUMENT_COUNTERS.REDUCE_TOTAL_PAGES).increment(1);
-
-                        if (docDatas.get(newDoc.getDigestContent()) == null) {
-                            docDatas.put(newDoc.getDigestContent(), newDoc);
-                        } else {
-                            TextDocumentData docData = docDatas.get(newDoc.getDigestContent());
-                            // merge returns the document with the earliest capture, which is not always the first argument:
-                            // keep the result, or what the other document brought is lost
-                            docDatas.put(newDoc.getDigestContent(), TextDocumentData.merge(docData, newDoc));
-                        }
+                join(values, counter -> context.getCounter(counter).increment(1), docData -> {
+                    try {
+                        context.write(new Text(docData.getDigestContent()), docData);
+                    } catch (IOException | InterruptedException e) {
+                        logger.error("Error writing output", e);
                     }
-                    if (newDocdata.getOutlink() != null) {
-                        inlinks.add((Outlink) newDocdata.getOutlink());
-                        context.getCounter(DOCUMENT_COUNTERS.REDUCE_TOTAL_INLINKS).increment(1);
-                    }
-
-                }
-                if (docDatas.size() == 0) {
-                    context.getCounter(DOCUMENT_COUNTERS.REDUCE_MISSING_PAGES).increment(1);
-                    return;
-                }
-
-                context.getCounter(DOCUMENT_COUNTERS.REDUCE_UNIQUE_PAGES).increment(1);
-
-                HashSet<Outlink> inlinksMatched = new HashSet<>();
-                if (inlinks.size() > 0) {
-                    for (Outlink inlink : inlinks) {
-                        for (TextDocumentData docData : docDatas.values()) {
-                            // add inlink to docData if inlink start date is before 30 days of docData start date,
-                            // between the start and end date of the document or 30 days after the end date of the document
-                             if (docData.getTimestamp().compareTo(inlink.getCaptureDateStart().minus(MAX_CAPTURE_DATE_DIFFERENCE)) >= 0 &&
-                                 docData.getTimestamp().compareTo(inlink.getCaptureDateEnd().plus(MAX_CAPTURE_DATE_DIFFERENCE)) <= 0) {
-                                docData.addInlink(inlink);
-                                inlinksMatched.add(inlink);
-                            }
-                        }
-                    }
-                }
-
-                context.getCounter(DOCUMENT_COUNTERS.REDUCE_IGNORED_INLINKS).increment(inlinks.size() - inlinksMatched.size());
-                context.getCounter(DOCUMENT_COUNTERS.REDUCE_UNIQUE_INLINKS).increment(inlinks.size());
-
-                try {
-                    for (TextDocumentData docData : docDatas.values()) {
-                        if (docData.isRedirect())
-                            continue;
-                        String digestKey = docData.getDigestContent();
-                        Text digestKeyText = new Text(digestKey);
-                        context.write(digestKeyText, docData);
-                    }
-                } catch (IOException | InterruptedException e) {
-                    logger.error("Error writing output", e);
-                }
+                });
             } catch (Exception e) {
                 logger.error("Error reducing", e);
             }
+        }
+
+        /** Where the documents of a SURT go once their inlinks have been added. */
+        interface DocumentSink {
+            void accept(TextDocumentData document);
+        }
+
+        /**
+         * The join itself, apart from Hadoop: {@code values} are the pages of a SURT followed by the inlinks that point to it.
+         *
+         * @param count counts one event of the job counters
+         * @param out   receives each document (redirects excluded) with its inlinks
+         */
+        static void join(Iterable<? extends Writable> values, java.util.function.Consumer<DOCUMENT_COUNTERS> count, DocumentSink out) {
+            HashMap<String, TextDocumentData> docDatas = new HashMap<>();
+            boolean docsComplete = false;
+            long inlinksRead = 0;
+
+            for (Writable value : values) {
+                count.accept(DOCUMENT_COUNTERS.REDUCE_TOTAL_RECORDS);
+                TextDocumentDataOutlinkPair newDocdata = (TextDocumentDataOutlinkPair) value;
+                if (newDocdata.getTextDocumentData() != null) {
+                    TextDocumentData newDoc = new TextDocumentData(newDocdata.getTextDocumentData());
+                    count.accept(DOCUMENT_COUNTERS.REDUCE_TOTAL_PAGES);
+                    if (docsComplete) // cannot happen with SurtSecondarySort; counted so that a job set up without it shows
+                        count.accept(DOCUMENT_COUNTERS.REDUCE_DOCUMENTS_AFTER_INLINKS);
+
+                    if (docDatas.get(newDoc.getDigestContent()) == null) {
+                        docDatas.put(newDoc.getDigestContent(), newDoc);
+                    } else {
+                        TextDocumentData docData = docDatas.get(newDoc.getDigestContent());
+                        // merge returns the document with the earliest capture, which is not always the first argument:
+                        // keep the result, or what the other document brought is lost
+                        docDatas.put(newDoc.getDigestContent(), TextDocumentData.merge(docData, newDoc));
+                    }
+                }
+                if (newDocdata.getOutlink() == null)
+                    continue;
+
+                Outlink inlink = (Outlink) newDocdata.getOutlink();
+                count.accept(DOCUMENT_COUNTERS.REDUCE_TOTAL_INLINKS);
+                if (!docsComplete) {
+                    // the documents come first, so the first inlink means that all of them have been read
+                    docsComplete = true;
+                    if (docDatas.isEmpty()) {
+                        count.accept(DOCUMENT_COUNTERS.REDUCE_MISSING_PAGES);
+                        return;
+                    }
+                    count.accept(DOCUMENT_COUNTERS.REDUCE_UNIQUE_PAGES);
+                }
+
+                inlinksRead++;
+                count.accept(DOCUMENT_COUNTERS.REDUCE_UNIQUE_INLINKS);
+                boolean matched = false;
+                for (TextDocumentData docData : docDatas.values()) {
+                    // add inlink to docData if inlink start date is before 30 days of docData start date,
+                    // between the start and end date of the document or 30 days after the end date of the document
+                    if (docData.getTimestamp().compareTo(inlink.getCaptureDateStart().minus(MAX_CAPTURE_DATE_DIFFERENCE)) >= 0 &&
+                            docData.getTimestamp().compareTo(inlink.getCaptureDateEnd().plus(MAX_CAPTURE_DATE_DIFFERENCE)) <= 0) {
+                        docData.addInlink(inlink);
+                        matched = true;
+                    }
+                }
+                if (!matched)
+                    count.accept(DOCUMENT_COUNTERS.REDUCE_IGNORED_INLINKS);
+                if (inlinksRead % 1000 == 0 && allInlinksHeld(docDatas)) {
+                    count.accept(DOCUMENT_COUNTERS.REDUCE_INLINKS_NOT_READ);
+                    break;
+                }
+            }
+
+            if (docDatas.isEmpty()) {
+                count.accept(DOCUMENT_COUNTERS.REDUCE_MISSING_PAGES);
+                return;
+            }
+            if (!docsComplete)
+                count.accept(DOCUMENT_COUNTERS.REDUCE_UNIQUE_PAGES);
+
+            for (TextDocumentData docData : docDatas.values()) {
+                if (docData.isRedirect())
+                    continue;
+                out.accept(docData);
+            }
+        }
+
+        /** True when no document can take another inlink, internal or external. */
+        private static boolean allInlinksHeld(HashMap<String, TextDocumentData> docDatas) {
+            for (TextDocumentData docData : docDatas.values())
+                if (docData.getInlinksInternal().size() <= TextDocumentData.MAX_INLINKS_INTERNAL
+                        || docData.getInlinksExternal().size() <= TextDocumentData.MAX_INLINKS_EXTERNAL)
+                    return false;
+            return true;
         }
     }
 
@@ -556,6 +613,9 @@ public class DocumentIndexerWithDupsJob extends Configured implements Tool {
         String jobName;
         if (outputMode == OUTPUT_MODE.PAGES) {
             job.setReducerClass(DocumentIndexerWithDupsJob.Reduce.class);
+            // documents before inlinks within a SURT, see SurtSecondarySort
+            job.setPartitionerClass(SurtSecondarySort.SurtPartitioner.class);
+            job.setGroupingComparatorClass(SurtSecondarySort.SurtGroupingComparator.class);
             job.setOutputKeyClass(Text.class);
             job.setOutputValueClass(TextDocumentData.class);
             job.setOutputFormatClass(SequenceFileOutputFormat.class);

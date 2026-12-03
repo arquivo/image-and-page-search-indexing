@@ -72,15 +72,16 @@ public class DocumentPipelineFlushTest {
 
     /**
      * What may legitimately differ when a (W)ARC is sent in several pieces: the order of the values of a list (which of several
-     * captures with the same timestamp comes first), the capture count (the pipeline adds up one copy of the document per URL,
-     * so it depends on how the copies were merged), and the order of the anchor texts joined in one string.
+     * captures with the same timestamp comes first) and the order of the anchor texts joined in one string. The capture count may
+     * not: every capture is counted once, so it is the number of captures listed.
      */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> normalised(String json) {
         Map<String, Object> doc = new Gson().fromJson(json, Map.class);
         List<Object> surts = (List<Object>) doc.get("surts");
         assertTrue("the oldest SURT is one of the SURTs", surts.contains(doc.get("surtOldest")));
-        doc.remove("captureCount");
+        assertEquals("captureCount of " + doc.get("id") + " against its captures", ((List<Object>) doc.get("urlTimestamp")).size(),
+                ((Number) doc.get("captureCount")).intValue());
         doc.remove("surtOldest");
         for (Map.Entry<String, Object> e : doc.entrySet()) {
             if (e.getValue() instanceof List) {

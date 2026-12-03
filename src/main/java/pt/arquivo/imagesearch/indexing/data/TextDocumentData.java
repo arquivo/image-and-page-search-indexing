@@ -140,8 +140,6 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
 
     private int code;
 
-    private int captureCount;
-
     private boolean isRedirect;
 
     private String language;
@@ -173,7 +171,6 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
         this.metadata = new ArrayList<>(other.metadata);
         this.urlTimestamp = new ArrayList<>(other.urlTimestamp);
         this.code = other.code;
-        this.captureCount = other.captureCount;
         this.isRedirect = other.isRedirect;
         this.language = other.language;
         this.languageConfidence = other.languageConfidence;
@@ -193,7 +190,6 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
         this.urls = new ArrayList<>();
         this.metadata = new ArrayList<>();
         this.urlTimestamp = new ArrayList<>();
-        this.captureCount = 1;  
     }
 
     @Override
@@ -551,8 +547,14 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
         this.code = code;
     }
 
+    /**
+     * Number of captures of this content: the captures listed in {@link #getUrlTimestamp()}. Taken from the list, which is a set,
+     * so that merging the same capture twice (the pipeline writes a document once per SURT and merges the copies, and a
+     * (W)ARC may be sent in several pieces) does not count it twice. The list holds at most {@link #MAX_UNIQUE_URLS} + 1
+     * captures, so that is also the largest count; a document is a capture of at least one URL.
+     */
     public int getCaptureCount() {
-        return captureCount;
+        return Math.max(1, urlTimestamp.size());
     }
 
     public boolean isRedirect() {
@@ -670,7 +672,6 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
             this.digestContent = other.digestContent;
             this.metadata = other.metadata;
             this.code = other.code;
-            this.captureCount = other.captureCount;
             this.isRedirect = other.isRedirect;
             this.urlTimestamp = other.urlTimestamp;
             this.language = other.language;
@@ -737,7 +738,6 @@ public class TextDocumentData implements Comparable<LocalDateTime>, Writable, Se
         other.getMetadata().forEach(result::addMetadata);
         other.getUrlTimestamp().forEach(result::addURLTimestamp);
 
-        result.captureCount += other.getCaptureCount(); 
         result.addTimestampLatest(other.getTimestampLatest());
 
         return result;
