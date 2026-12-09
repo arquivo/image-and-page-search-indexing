@@ -26,6 +26,7 @@ import org.junit.Test;
 import com.google.gson.Gson;
 
 import pt.arquivo.imagesearch.indexing.processors.DocumentInformationExtractor;
+import pt.arquivo.imagesearch.indexing.utils.CaptureFields;
 
 /**
  * The text jobs on real (W)ARCs, with and without the mapper writing its documents out early: the final documents must be the
@@ -80,8 +81,8 @@ public class DocumentPipelineFlushTest {
         Map<String, Object> doc = new Gson().fromJson(json, Map.class);
         List<Object> surts = (List<Object>) doc.get("surts");
         assertTrue("the oldest SURT is one of the SURTs", surts.contains(doc.get("surtOldest")));
-        assertEquals("captureCount of " + doc.get("id") + " against its captures", ((List<Object>) doc.get("urlTimestamp")).size(),
-                ((Number) doc.get("captureCount")).intValue());
+        assertEquals("captureCount of " + doc.get("id") + " against its captures", ((List<Object>) doc.get("surtTimestampCollection")).size(),
+                Math.min(((Number) doc.get("captureCount")).intValue(), CaptureFields.MAX_CAPTURES));
         doc.remove("surtOldest");
         for (Map.Entry<String, Object> e : doc.entrySet()) {
             if (e.getValue() instanceof List) {

@@ -5,8 +5,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import pt.arquivo.imagesearch.indexing.data.TextDocumentData;
+import pt.arquivo.imagesearch.indexing.utils.CaptureFields;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Configures JsonSerializable to export the object in the desired JSON format
@@ -32,8 +35,28 @@ public class TextDocumentDataSerializer implements JsonSerializer<TextDocumentDa
 
         //obj.addProperty("id", src.getDigestContainer());
 
-        
-        obj.add("collections", context.serialize(src.getCollection()));
+
+        // The fields that describe the captures are all computed from the same captures (at most
+        // CaptureFields.MAX_CAPTURES, the oldest), so that they never disagree with each other.
+        List<CaptureFields.Capture> captures = CaptureFields.select(src.getUrlTimestamp());
+        List<String> surtTimestampCollection = new ArrayList<>();
+        List<String> capturedTimestamps = new ArrayList<>();
+        List<String> attributeHashDay = new ArrayList<>();
+        List<String> surtDomains = new ArrayList<>();
+        List<String> captureCollections = new ArrayList<>();
+        List<String> captureSurts = new ArrayList<>();
+        for (CaptureFields.Capture capture : captures) {
+            surtTimestampCollection.add(CaptureFields.surtTimestampCollection(capture));
+            String capturedTimestamp = CaptureFields.capturedTimestamp(capture);
+            if (capturedTimestamp != null)
+                capturedTimestamps.add(capturedTimestamp);
+            attributeHashDay.addAll(CaptureFields.attributeHashDay(capture));
+            surtDomains.addAll(CaptureFields.surtDomains(capture.surt));
+            captureCollections.add(capture.collection);
+            captureSurts.add(capture.surt);
+        }
+
+        obj.add("collections", context.serialize(captures.isEmpty() ? src.getCollection() : CaptureFields.distinct(captureCollections)));
 
         obj.add("collectionOldest", context.serialize(src.getCollection().get(0)));
         if (src.getContent() != null && !src.getContent().isEmpty())
@@ -49,10 +72,14 @@ public class TextDocumentDataSerializer implements JsonSerializer<TextDocumentDa
         obj.addProperty("timeRange", src.getTimerange());
         //obj.add("host", context.serialize(src.getHost()));
 
-        obj.add("urlTimestamp", context.serialize(src.getUrlTimestamp()));
+        obj.add("surtTimestampCollection", context.serialize(surtTimestampCollection));
+        obj.add("capturedTimestamps", context.serialize(capturedTimestamps));
+        // decimal strings: they are 63-bit numbers, and are only ever merged by update-script.js
+        obj.add("attributeHashDay", context.serialize(attributeHashDay));
+        obj.add("surtDomains", context.serialize(CaptureFields.distinct(surtDomains)));
 
         //obj.add("urls", context.serialize(src.getURL()));
-        obj.add("surts", context.serialize(src.getSurts()));
+        obj.add("surts", context.serialize(captures.isEmpty() ? src.getSurts() : CaptureFields.distinct(captureSurts)));
         if (src.getTitle() != null && !src.getTitle().isEmpty())
             obj.add("title", context.serialize(src.getTitle()));
         obj.add("urlTokens", context.serialize(src.getURLTokens()));

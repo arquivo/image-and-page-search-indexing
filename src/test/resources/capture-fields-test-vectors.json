@@ -1,0 +1,283 @@
+{
+  "description": "Test vectors for capture_fields.py and its Java ports. See capture-fields-contract.md.",
+  "keyHashes": [
+    {
+      "key": "S:(pt,fccn",
+      "hash48": 195363051305308,
+      "values": {
+        "0": "-5643431143364886528",
+        "1": "-5643431143364886527",
+        "9497": "-5643431143364877031",
+        "20000": "-5643431143364866528",
+        "65535": "-5643431143364820993"
+      }
+    },
+    {
+      "key": "E:(pt,fccn,)",
+      "hash48": 203546733153571,
+      "values": {
+        "0": "-5107105369757122560",
+        "1": "-5107105369757122559",
+        "9497": "-5107105369757113063",
+        "20000": "-5107105369757102560",
+        "65535": "-5107105369757057025"
+      }
+    },
+    {
+      "key": "C:AWP12",
+      "hash48": 130623593451291,
+      "values": {
+        "0": "8560547820423806976",
+        "1": "8560547820423806977",
+        "9497": "8560547820423816473",
+        "20000": "8560547820423826976",
+        "65535": "8560547820423872511"
+      }
+    },
+    {
+      "key": "S:(pt,sapo",
+      "hash48": 11170357318016,
+      "values": {
+        "0": "732060537193496576",
+        "1": "732060537193496577",
+        "9497": "732060537193506073",
+        "20000": "732060537193516576",
+        "65535": "732060537193562111"
+      }
+    },
+    {
+      "key": "C:Roteiro",
+      "hash48": 228999907560235,
+      "values": {
+        "0": "-3439006131841990656",
+        "1": "-3439006131841990655",
+        "9497": "-3439006131841981159",
+        "20000": "-3439006131841970656",
+        "65535": "-3439006131841925121"
+      }
+    },
+    {
+      "key": "E:(pt,sapo,blogs,user,)",
+      "hash48": 6651566881875,
+      "values": {
+        "0": "435917087170560000",
+        "1": "435917087170560001",
+        "9497": "435917087170569497",
+        "20000": "435917087170580000",
+        "65535": "435917087170625535"
+      }
+    }
+  ],
+  "captures": [
+    {
+      "surt": "(pt,fccn,filesender,)/something/else",
+      "timestamp": "20150402101530",
+      "collection": "AWP12",
+      "surtTimestampCollection": "(pt,fccn,filesender,)/something/else 20150402101530 AWP12",
+      "capturedTimestamps": "2015-04-02T10:15:30Z",
+      "attributeHashDay": [
+        "-5643431143364870001",
+        "1456539777669742735",
+        "8234351395501129871",
+        "8560547820423823503"
+      ],
+      "surtDomains": [
+        "(pt,fccn,filesender,)",
+        "(pt,fccn,filesender",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,)/",
+      "timestamp": "19961013152306",
+      "collection": "Roteiro",
+      "surtTimestampCollection": "(pt,fccn,)/ 19961013152306 Roteiro",
+      "capturedTimestamps": "1996-10-13T15:23:06Z",
+      "attributeHashDay": [
+        "-5643431143364876746",
+        "-5107105369757112778",
+        "-3439006131841980874"
+      ],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,sapo,blogs,user,)/post.html",
+      "timestamp": "20210615000000",
+      "collection": "BlogsSapo2018",
+      "surtTimestampCollection": "(pt,sapo,blogs,user,)/post.html 20210615000000 BlogsSapo2018",
+      "capturedTimestamps": "2021-06-15T00:00:00Z",
+      "attributeHashDay": [
+        "732060537193515369",
+        "8680703649447823721",
+        "-6131601414001440407",
+        "435917087170578793",
+        "398953478836734313"
+      ],
+      "surtDomains": [
+        "(pt,sapo,blogs,user,)",
+        "(pt,sapo,blogs,user",
+        "(pt,sapo,blogs",
+        "(pt,sapo",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(com,example,)/a%20b?c=d",
+      "timestamp": "20000101000000",
+      "collection": "EAWP10-2",
+      "surtTimestampCollection": "(com,example,)/a%20b?c=d 20000101000000 EAWP10-2",
+      "capturedTimestamps": "2000-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "8007391496747363021",
+        "5918552156076255949",
+        "-7405229130107704627"
+      ],
+      "surtDomains": [
+        "(com,example,)",
+        "(com,example",
+        "(com"
+      ]
+    },
+    {
+      "surt": "(127,0,0,1,)/",
+      "timestamp": "20200229235959",
+      "collection": "AWP50",
+      "surtTimestampCollection": "(127,0,0,1,)/ 20200229235959 AWP50",
+      "capturedTimestamps": "2020-02-29T23:59:59Z",
+      "attributeHashDay": [
+        "-8535183960332089455",
+        "3199199238471108497"
+      ],
+      "surtDomains": [
+        "(127,0,0,1,)"
+      ]
+    },
+    {
+      "surt": "(localhost,)/",
+      "timestamp": "20200101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(localhost,)/ 20200101000000 AWP1",
+      "capturedTimestamps": "2020-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "-5960233389270808746",
+        "-4130986135975213226"
+      ],
+      "surtDomains": [
+        "(localhost,)",
+        "(localhost"
+      ]
+    },
+    {
+      "surt": "hash:sha1:ABCDEF",
+      "timestamp": "20200101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "hash:sha1:ABCDEF 20200101000000 AWP1",
+      "capturedTimestamps": "2020-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "-4130986135975213226"
+      ],
+      "surtDomains": []
+    },
+    {
+      "surt": "(pt,fccn,)/old",
+      "timestamp": "19690101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn,)/old 19690101000000 AWP1",
+      "capturedTimestamps": "1969-01-01T00:00:00Z",
+      "attributeHashDay": [],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,)/new",
+      "timestamp": "21500101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn,)/new 21500101000000 AWP1",
+      "capturedTimestamps": "2150-01-01T00:00:00Z",
+      "attributeHashDay": [],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,",
+      "timestamp": "20100101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn, 20100101000000 AWP1",
+      "capturedTimestamps": "2010-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "-5643431143364871918",
+        "-5107105369757107950",
+        "-4130986135975216878"
+      ],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,filesender,",
+      "timestamp": "20100101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn,filesender, 20100101000000 AWP1",
+      "capturedTimestamps": "2010-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "-5643431143364871918",
+        "1456539777669740818",
+        "8234351395501127954",
+        "-4130986135975216878"
+      ],
+      "surtDomains": [
+        "(pt,fccn,filesender,)",
+        "(pt,fccn,filesender",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,)/first-day",
+      "timestamp": "19700101000000",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn,)/first-day 19700101000000 AWP1",
+      "capturedTimestamps": "1970-01-01T00:00:00Z",
+      "attributeHashDay": [
+        "-5643431143364886528",
+        "-5107105369757122560",
+        "-4130986135975231488"
+      ],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    },
+    {
+      "surt": "(pt,fccn,)/last-day",
+      "timestamp": "21490606235959",
+      "collection": "AWP1",
+      "surtTimestampCollection": "(pt,fccn,)/last-day 21490606235959 AWP1",
+      "capturedTimestamps": "2149-06-06T23:59:59Z",
+      "attributeHashDay": [
+        "-5643431143364820993",
+        "-5107105369757057025",
+        "-4130986135975165953"
+      ],
+      "surtDomains": [
+        "(pt,fccn,)",
+        "(pt,fccn",
+        "(pt"
+      ]
+    }
+  ]
+}
