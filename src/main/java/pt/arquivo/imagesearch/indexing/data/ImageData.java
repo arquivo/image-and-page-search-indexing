@@ -38,6 +38,11 @@ public class ImageData implements Serializable {
     private String contentHash;
 
     /**
+     * Number of image captures merged into this record
+     */
+    private int captures = 1;
+
+    /**
      * Timestamp of records where this image was found
      */
     private List<LocalDateTime> timestamp;
@@ -204,6 +209,10 @@ public class ImageData implements Serializable {
         return contentHash;
     }
 
+    public int getCaptures() {
+        return captures;
+    }
+
     public int getWidth() {
         return width;
     }
@@ -253,6 +262,7 @@ public class ImageData implements Serializable {
      * @param imageData imageData to add
      */
     public void addTimestamp(ImageData imageData) {
+        captures += imageData.getCaptures();
         for (LocalDateTime localDT : imageData.timestamp) {
             int compare = localDT.compareTo(timestamp.get(0));
             if (compare < 0 || (compare == 0 && imageData.getUrl().length() < this.getUrl().length()) || (compare == 0 && imageData.getUrl().length() == this.getUrl().length() && imageData.getImageURLHash().compareTo(this.getImageURLHash()) < 0)) {

@@ -197,6 +197,11 @@ public class PageImageData implements Comparable<LocalDateTime>, Serializable {
     private String imageDigest;
 
     /**
+     * Number of page captures merged into this record
+     */
+    private int pageCaptures = 1;
+
+    /**
      * SURT of the oldest record found. It will be used as the canonical SURT for this object
      */
     private String oldestSurt;
@@ -401,6 +406,7 @@ public class PageImageData implements Comparable<LocalDateTime>, Serializable {
      * @param pageImageData the record to merge
      */
     public void updatePageTimestamp(PageImageData pageImageData) {
+        pageCaptures += pageImageData.getPageCaptures();
         int comparison = pageImageData.getPageTimestamp().compareTo(this.pageTimestamp);
         if (comparison < 0 || (comparison == 0 && pageImageData.getPageURL().length() < pageURL.length())) {
             pageTimestamp = pageImageData.getPageTimestamp();
@@ -448,6 +454,10 @@ public class PageImageData implements Comparable<LocalDateTime>, Serializable {
 
     public String getImageDigest() {
         return imageDigest;
+    }
+
+    public int getPageCaptures() {
+        return pageCaptures;
     }
 
     public int getImgHeight() {

@@ -122,16 +122,18 @@ public class FullImageMetadata implements Writable, Serializable {
         pageImageDatas = new TreeMap<>(new PageImageDataComparator());
 
         // get all objects that are a part of the new incomming object
+        matchingPages = 0;
         for (PageImageData pageImageData : metadata.pageImageDatas.values()) {
             if (imageData.getTimestamp().contains(pageImageData.getImgTimestamp())) {
                 pageImageDatas.put(pageImageData, pageImageData);
+                matchingPages += pageImageData.getPageCaptures();
             }
         }
 
         uniqueDigestsOnURL = metadata.getUniqueDigestsOnURL();
 
-        matchingImages = metadata.getMatchingImages();
-        matchingPages = metadata.getMatchingPages();
+        // count only this digest's captures: the SURT's counts cover every digest found under it
+        matchingImages = imageData.getCaptures();
 
         imageMetadataChanges = metadata.getImageMetadataChanges();
         pageMetadataChanges = metadata.getPageMetadataChanges();
@@ -320,6 +322,18 @@ public class FullImageMetadata implements Writable, Serializable {
         }
     }
 
+
+    /**
+     * Splits this SURT's metadata into one object per image digest, each with the pages that match that digest
+     *
+     * @return digest to metadata, in the order of the image metadata
+     */
+    public LinkedHashMap<String, FullImageMetadata> splitByDigest() {
+        LinkedHashMap<String, FullImageMetadata> byDigest = new LinkedHashMap<>();
+        for (ImageData imageData : getImageDatasValues())
+            byDigest.putIfAbsent(imageData.getContentHash(), new FullImageMetadata(this, imageData));
+        return byDigest;
+    }
 
     public int getMatchingImages() {
         return matchingImages;

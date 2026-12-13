@@ -68,16 +68,10 @@ public class FullPipelineTest {
         for (java.util.Map.Entry<String, List<Object>> entry : mapResults.entrySet()) {
             FullImageMetadata result = reduce.reduce(entry.getKey(), entry.getValue());
             if (result != null) {
-                Set<String> digests = new HashSet<>();
-                for (ImageData imageData : result.getImageDatasValues()) {
-                    String digest = imageData.getContentHash();
-                    if (!digests.contains(imageData.getContentHash())) {
-                        reduce.getCounter(DupDigestMergerJob.COUNTERS.RECORDS_MAP_IN).increment(1);
-                        FullImageMetadata resultDigest = new FullImageMetadata(result, imageData);
-                        reduceResults.putIfAbsent(digest, new LinkedList<>());
-                        reduceResults.get(digest).add(resultDigest);
-                        digests.add(digest);
-                    }
+                for (java.util.Map.Entry<String, FullImageMetadata> resultDigest : result.splitByDigest().entrySet()) {
+                    reduce.getCounter(DupDigestMergerJob.COUNTERS.RECORDS_MAP_IN).increment(1);
+                    reduceResults.putIfAbsent(resultDigest.getKey(), new LinkedList<>());
+                    reduceResults.get(resultDigest.getKey()).add(resultDigest.getValue());
                 }
             }
         }

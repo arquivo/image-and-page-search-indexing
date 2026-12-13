@@ -30,8 +30,6 @@ import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
-import java.util.HashSet;
-import java.util.Set;
 
 /**
  * Hadoop process responsible for the 1nd stage of the pipeline.
@@ -291,16 +289,10 @@ public class ImageIndexerWithDupsJob extends Configured implements Tool {
                 merger.getCounter(ImageIndexerWithDupsJob.REDUCE_COUNTERS.URL_IMAGES_PAGES).increment(1);
                 //logger.debug(String.format("%s: Found %d images and %d pages; image TS: \"%s\" page TS: \"%s\"", key, images.size(), pages.size(), images.get(0) == null ? "none" : images.get(0).getTimestamp().toString(), pages.get(0) == null ? "none" : pages.get(0).getTimestamp().toString()));
                 try {
-                    Set<String> digests = new HashSet<>();
-                    for (ImageData imageData : result.getImageDatasValues()) {
-                        String digest = imageData.getContentHash();
-                        merger.getCounter(REDUCE_COUNTERS.URL_IMAGES_PAGES_DIGESTALL).increment(1);
-                        if (!digests.contains(imageData.getContentHash())) {
-                            FullImageMetadata resultDigest = new FullImageMetadata(result, imageData);
-                            context.write(new Text(digest), resultDigest);
-                            digests.add(digest);
-                            merger.getCounter(REDUCE_COUNTERS.URL_IMAGES_PAGES_MULIPLE_DIGEST).increment(1);
-                        }
+                    merger.getCounter(REDUCE_COUNTERS.URL_IMAGES_PAGES_DIGESTALL).increment(result.getImageDatasValues().size());
+                    for (java.util.Map.Entry<String, FullImageMetadata> resultDigest : result.splitByDigest().entrySet()) {
+                        context.write(new Text(resultDigest.getKey()), resultDigest.getValue());
+                        merger.getCounter(REDUCE_COUNTERS.URL_IMAGES_PAGES_MULIPLE_DIGEST).increment(1);
                     }
                 } catch (IOException | InterruptedException e) {
                     logger.error(e.getMessage());
