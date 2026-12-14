@@ -23,14 +23,19 @@ import org.apache.tika.metadata.Metadata;
 import org.apache.tika.parser.AutoDetectParser;
 import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.Parser;
+import org.apache.tika.parser.html.HtmlMapper;
 import org.apache.tika.parser.html.HtmlParser;
 import org.apache.tika.sax.BodyContentHandler;
 import org.apache.tika.sax.LinkContentHandler;
 import org.apache.tika.sax.TeeContentHandler;
+import org.ccil.cowan.tagsoup.Schema;
 import org.archive.io.arc.ARCRecord;
 import org.xml.sax.SAXException;
 
 import pt.arquivo.imagesearch.indexing.utils.HttpBodyDecoder;
+import pt.arquivo.imagesearch.indexing.utils.LayoutHtmlMapper;
+import pt.arquivo.imagesearch.indexing.utils.LayoutHtmlSchema;
+import pt.arquivo.imagesearch.indexing.utils.PageLayoutFilter;
 import pt.arquivo.imagesearch.indexing.utils.ImageSearchIndexingUtil;
 import pt.arquivo.imagesearch.indexing.utils.CharsetDatasetRow;
 import pt.arquivo.imagesearch.indexing.utils.ContentSniffer;
@@ -80,6 +85,10 @@ public class DocumentInformationExtractor implements InformationExtractor {
 
     // private static final int MAX_OUTLINKS = 1000;
     private static final int CONTENT_CHAR_LIMIT = 10000000; 
+
+    /** Text left after removing the page layout must be at least this long, and this share of the whole page, to be used. */
+    private static final int LAYOUT_MIN_CHARS = 200;
+    private static final double LAYOUT_MIN_SHARE = 0.2;
     private static final int ANCHOR_CHAR_LIMIT = 100; 
     private static final int TITLE_FROM_BODY_MAX_LENGTH = 50;
     
@@ -593,9 +602,19 @@ public class DocumentInformationExtractor implements InformationExtractor {
 
         // Add anchor text to the content
         LinkContentHandler linkHandler = new LinkContentHandler();
-        TeeContentHandler handler = new TeeContentHandler(bodyHandler, linkHandler);
         ParseContext context = new ParseContext();
         context.set(EncodingDetector.class, new TextEncodingDetector());
+
+        // HTML pages also get their text without menus, page header and sidebars; links are still taken from the whole page
+        boolean stripLayout = mimeType.contains("html") && !sniffedContainer;
+        BodyContentHandler mainHandler = stripLayout ? new BodyContentHandler(CONTENT_CHAR_LIMIT) : null;
+        PageLayoutFilter layoutFilter = stripLayout ? new PageLayoutFilter(mainHandler) : null;
+        TeeContentHandler handler = stripLayout ? new TeeContentHandler(bodyHandler, layoutFilter, linkHandler)
+                : new TeeContentHandler(bodyHandler, linkHandler);
+        if (stripLayout) {
+            context.set(HtmlMapper.class, LayoutHtmlMapper.INSTANCE);
+            context.set(Schema.class, LayoutHtmlSchema.INSTANCE);
+        }
 
         try {
             parser.parse(stream, handler, metadata, context);
@@ -641,6 +660,17 @@ public class DocumentInformationExtractor implements InformationExtractor {
         try {
 
             String body = bodyHandler.toString();
+            if (layoutFilter != null && layoutFilter.removedAny()) {
+                String main = mainHandler.toString();
+                int mainLength = main.trim().length();
+                // A page whose text is mostly layout (a home page made of menus, a listing in an aside) keeps all of it
+                if (mainLength >= LAYOUT_MIN_CHARS && mainLength >= LAYOUT_MIN_SHARE * body.trim().length()) {
+                    body = main;
+                    getCounter(DOCUMENT_COUNTERS.RECORDS_LAYOUT_STRIPPED).increment(1);
+                } else {
+                    getCounter(DOCUMENT_COUNTERS.RECORDS_LAYOUT_KEPT_TOO_LITTLE_LEFT).increment(1);
+                }
+            }
             // PDFBox and POI emit the glyph code of characters without a Unicode mapping as a control character, and
             // Tika turns it into U+FFFD. The letter is lost either way; a space keeps words from being glued together
             String contentType = metadata.get("Content-Type");
