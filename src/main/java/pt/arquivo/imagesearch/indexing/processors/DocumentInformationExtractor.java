@@ -508,6 +508,11 @@ public class DocumentInformationExtractor implements InformationExtractor {
                     getCounter(DOCUMENT_COUNTERS.RECORDS_SKIPPED_JSON).increment(1);
                     return textDocumentData;
                 }
+                // RSS and Atom feeds served as text/html or text/plain: the HTML parser would index one as a page
+                if (sniffed == ContentSniffer.Kind.NONE && ContentSniffer.isFeedData(bytes)) {
+                    getCounter(DOCUMENT_COUNTERS.RECORDS_SKIPPED_XML).increment(1);
+                    return textDocumentData;
+                }
                 sniffedContainer = sniffed == ContentSniffer.Kind.CONTAINER;
                 if (sniffedContainer)
                     getCounter(DOCUMENT_COUNTERS.RECORDS_TIKA_SNIFFED_CONTAINER).increment(1);

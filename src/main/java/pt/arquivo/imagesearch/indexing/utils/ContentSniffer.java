@@ -76,6 +76,25 @@ public final class ContentSniffer {
         return parses(data, open, end - 1);
     }
 
+    /** The XML declaration, stylesheet instructions, comments and a doctype, then the root element of a feed. */
+    private static final java.util.regex.Pattern FEED_START = java.util.regex.Pattern.compile(
+            "^\\s*(?:(?:<\\?[^>]*\\?>|<!--.*?-->|<!DOCTYPE[^>]*>)\\s*)*<(?:rss|feed|rdf:RDF)[\\s>]", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * True if the payload is an RSS, Atom or RSS 1.0 (RDF) feed: data for feed readers, not a page. Feeds served with an XML
+     * type are already skipped by their type; this catches the ones served as text/html, which the HTML parser would
+     * index as a page. Only the root element counts, so an HTML page that shows a feed's markup is still a page.
+     */
+    public static boolean isFeedData(byte[] data) {
+        if (data == null || data.length < 5)
+            return false;
+        int start = 0;
+        if (data.length >= 3 && (data[0] & 0xFF) == 0xEF && (data[1] & 0xFF) == 0xBB && (data[2] & 0xFF) == 0xBF)
+            start = 3;
+        String head = new String(data, start, Math.min(data.length - start, 2048), java.nio.charset.StandardCharsets.ISO_8859_1);
+        return FEED_START.matcher(head).find();
+    }
+
     private static boolean isSpace(byte b) {
         return b == ' ' || b == '\t' || b == '\n' || b == '\r';
     }

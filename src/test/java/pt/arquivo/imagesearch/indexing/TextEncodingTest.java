@@ -392,6 +392,39 @@ public class TextEncodingTest {
         assertTrue(ContentSniffer.isJsonData(" [ ] ".getBytes("UTF-8")));
     }
 
+    private static final String RSS = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<?xml-stylesheet type=\"text/xsl\" href=\"/rss.xsl\"?>\n"
+            + "<rss version=\"2.0\"><channel><title>Jornal de Teste</title><link>http://example.pt/</link><item>"
+            + "<title>C\u00e2mara aprova or\u00e7amento</title><description>A C\u00e2mara aprovou ontem o or\u00e7amento.</description>"
+            + "</item></channel></rss>";
+
+    @Test
+    public void feedsServedAsHtmlOrTextAreNotIndexed() throws Exception {
+        String atom = "\uFEFF<!-- generator: test -->\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Blog</title>"
+                + "<entry><title>Uma entrada</title><content>Texto da entrada do blog.</content></entry></feed>";
+        String rdf = "<?xml version=\"1.0\"?><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns=\"http://purl.org/rss/1.0/\">"
+                + "<channel><title>Not\u00edcias</title></channel><item><title>Uma not\u00edcia</title></item></rdf:RDF>";
+        String rss091 = "<?xml version=\"1.0\"?><!DOCTYPE rss PUBLIC \"-//Netscape Communications//DTD RSS 0.91//EN\" "
+                + "\"http://my.netscape.com/publish/formats/rss-0.91.dtd\"><rss version=\"0.91\"><channel><title>T</title></channel></rss>";
+        for (String feed : new String[] {RSS, atom, rdf, rss091})
+            assertTrue(feed, ContentSniffer.isFeedData(feed.getBytes("UTF-8")));
+        assertEquals(0, indexedDocuments(RSS.getBytes("UTF-8"), "text/html"));
+        assertEquals(0, indexedDocuments(atom.getBytes("UTF-8"), "text/html"));
+        assertEquals(0, indexedDocuments(RSS.getBytes("UTF-8"), "text/plain"));
+    }
+
+    @Test
+    public void pagesThatMentionFeedsAreStillIndexed() throws Exception {
+        String page = "<!DOCTYPE html><html><head><title>Como criar um feed RSS</title></head><body>"
+                + "<p>Um feed come\u00e7a assim:</p><pre>&lt;rss version=\"2.0\"&gt;</pre><p>Depois acrescente cada item do seu s\u00edtio.</p></body></html>";
+        String xhtml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>P\u00e1gina</title></head>"
+                + "<body><p>Uma p\u00e1gina XHTML com texto suficiente para ser indexada como p\u00e1gina normal.</p></body></html>";
+        assertFalse(ContentSniffer.isFeedData(page.getBytes("UTF-8")));
+        assertFalse(ContentSniffer.isFeedData(xhtml.getBytes("UTF-8")));
+        assertFalse(ContentSniffer.isFeedData("rss feeds are great".getBytes("UTF-8")));
+        assertEquals(1, indexedDocuments(page.getBytes("UTF-8"), "text/html"));
+        assertEquals(1, indexedDocuments(xhtml.getBytes("UTF-8"), "text/html"));
+    }
+
     @Test
     public void imagesWithMangledHeadersAreNotIndexed() throws Exception {
         byte[] fffd = {(byte) 0xEF, (byte) 0xBF, (byte) 0xBD};
