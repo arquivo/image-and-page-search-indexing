@@ -990,7 +990,8 @@ public class DocumentInformationExtractor implements InformationExtractor {
             "404 not found", "not found", "page not found", "página não encontrada",
             "403 forbidden", "502 bad gateway", "503 service unavailable",
             "attention required! | cloudflare", "just a moment...", "please wait... | cloudflare", "one moment, please...",
-            "ddos-guard", "bot verification", "loading... protected by antibot.cloud"));
+            "ddos-guard", "bot verification", "loading... protected by antibot.cloud",
+            "inube verification", "sorry, page error, please reload"));
 
     private static final java.util.regex.Pattern WHITESPACE = java.util.regex.Pattern.compile("\\s+");
 

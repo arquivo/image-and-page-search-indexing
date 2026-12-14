@@ -33,6 +33,8 @@ public class TitleBlocklistTest {
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Página não encontrada"));
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Error"));
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Loading... Protected by AntiBot.Cloud"));
+        assertTrue(DocumentInformationExtractor.isBlockedTitle("Inube Verification"));
+        assertTrue(DocumentInformationExtractor.isBlockedTitle("Sorry, page error, please reload"));
     }
 
     @Test
