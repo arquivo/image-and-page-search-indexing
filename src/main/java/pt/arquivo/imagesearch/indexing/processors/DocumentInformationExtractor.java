@@ -665,8 +665,12 @@ public class DocumentInformationExtractor implements InformationExtractor {
 
             if (title == null || title.isEmpty())
                 title = metadata.get("title");
-                
 
+            // Error, WAF and bot-challenge pages: the page's own <title> is checked, never one taken from the body below
+            if (isBlockedTitle(title)) {
+                getCounter(DOCUMENT_COUNTERS.RECORDS_SKIPPED_BLOCKED_TITLE).increment(1);
+                return textDocumentData;
+            }
 
             if (title == null || title.isEmpty())
                 title = body.substring(0, Math.min(body.length(), TITLE_FROM_BODY_MAX_LENGTH));
@@ -975,6 +979,28 @@ public class DocumentInformationExtractor implements InformationExtractor {
             "application/x-sh", "application/x-csh", "text/x-php", "application/x-httpd-php-source"));
 
     private static final java.util.regex.Pattern XML_MIMETYPE = java.util.regex.Pattern.compile("^[a-z]+/([a-z0-9.\\-]+\\+)?xml$");
+
+    /**
+     * Whole titles of pages that only say a request failed: HTTP errors, web application firewalls, bot challenges and
+     * suspended accounts. Matched against the entire title, so a page that merely mentions one of them stays. Each was
+     * checked against the page index (December 2026), where documents with these titles were error pages.
+     */
+    private static final Set<String> BLOCKED_TITLES = new HashSet<>(Arrays.asList(
+            "request rejected", "access denied", "error", "account suspended",
+            "404 not found", "not found", "page not found", "página não encontrada",
+            "403 forbidden", "502 bad gateway", "503 service unavailable",
+            "attention required! | cloudflare", "just a moment...", "please wait... | cloudflare", "one moment, please...",
+            "ddos-guard", "bot verification"));
+
+    private static final java.util.regex.Pattern WHITESPACE = java.util.regex.Pattern.compile("\\s+");
+
+    /** True if the whole title, ignoring case and spacing, is one that only error and challenge pages have. */
+    public static boolean isBlockedTitle(String title) {
+        if (title == null)
+            return false;
+        String normalized = WHITESPACE.matcher(title).replaceAll(" ").trim().toLowerCase(Locale.ROOT);
+        return !normalized.isEmpty() && BLOCKED_TITLES.contains(normalized);
+    }
 
     /** JSON meant for programs (API responses, manifests): not worth indexing. */
     public static boolean isJsonMime(String mimeType) {
