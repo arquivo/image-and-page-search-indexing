@@ -32,6 +32,7 @@ public class TitleBlocklistTest {
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Attention  Required! |  Cloudflare"));
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Página não encontrada"));
         assertTrue(DocumentInformationExtractor.isBlockedTitle("Error"));
+        assertTrue(DocumentInformationExtractor.isBlockedTitle("Loading... Protected by AntiBot.Cloud"));
     }
 
     @Test
@@ -42,6 +43,7 @@ public class TitleBlocklistTest {
         assertFalse(DocumentInformationExtractor.isBlockedTitle("Trial and Error: a history of science"));
         assertFalse(DocumentInformationExtractor.isBlockedTitle("Page not found | Australian Human Rights Commission"));
         assertFalse(DocumentInformationExtractor.isBlockedTitle("Access Denied (2023 film)"));
+        assertFalse(DocumentInformationExtractor.isBlockedTitle("Loading..."));
     }
 
     @Test
