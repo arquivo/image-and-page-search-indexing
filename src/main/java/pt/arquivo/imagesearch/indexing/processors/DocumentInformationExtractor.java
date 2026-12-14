@@ -20,6 +20,7 @@ import org.apache.tika.exception.TikaException;
 import org.apache.tika.language.detect.LanguageDetector;
 import org.apache.tika.language.detect.LanguageResult;
 import org.apache.tika.metadata.Metadata;
+import org.apache.tika.extractor.EmbeddedDocumentExtractor;
 import org.apache.tika.parser.AutoDetectParser;
 import org.apache.tika.parser.ParseContext;
 import org.apache.tika.parser.Parser;
@@ -37,6 +38,7 @@ import pt.arquivo.imagesearch.indexing.utils.ContentSniffer;
 import pt.arquivo.imagesearch.indexing.utils.FffdRestorer;
 import pt.arquivo.imagesearch.indexing.utils.MojibakeRepair;
 import pt.arquivo.imagesearch.indexing.utils.TextEncodingDetector;
+import pt.arquivo.imagesearch.indexing.utils.TextOnlyEmbeddedDocumentExtractor;
 import pt.arquivo.imagesearch.indexing.utils.WARCRecordResponseEncapsulated;
 import pt.arquivo.imagesearch.indexing.utils.MimeTypeCounters.PAGE_INDEXER_COUNTERS_DETECTED;
 import pt.arquivo.imagesearch.indexing.utils.MimeTypeCounters.PAGE_INDEXER_COUNTERS_REPORTED;
@@ -131,6 +133,13 @@ public class DocumentInformationExtractor implements InformationExtractor {
     private TikaConfig config;
 
     /**
+     * The parser built from tika-config.xml, made once: building one loads every parser Tika has. It also parses what a
+     * record embeds (images in data: URIs, files in a zip); without it in the ParseContext, Tika builds a default parser
+     * for each embedded item, with OCR, which runs Tesseract on every image when it is installed.
+     */
+    private AutoDetectParser configuredParser;
+
+    /**
      * Constructor used for Hadoop
      *
      * @param collection collection name
@@ -162,6 +171,7 @@ public class DocumentInformationExtractor implements InformationExtractor {
         ClassLoader classLoader = getClass().getClassLoader();
         try {
             config = new TikaConfig(classLoader.getResourceAsStream("tika-config.xml"));
+            configuredParser = new AutoDetectParser(config);
         } catch (TikaException | IOException | SAXException e) {
             logger.error("Error loading Tika config", e);
         }
@@ -579,7 +589,7 @@ public class DocumentInformationExtractor implements InformationExtractor {
          if (mimeType.equals("text/html") && !sniffedContainer) {
              parser = new HtmlParser();
          } else {
-             parser = new AutoDetectParser(config);
+             parser = configuredParser;
          }
 
         Metadata metadata = new Metadata();
@@ -596,6 +606,8 @@ public class DocumentInformationExtractor implements InformationExtractor {
         TeeContentHandler handler = new TeeContentHandler(bodyHandler, linkHandler);
         ParseContext context = new ParseContext();
         context.set(EncodingDetector.class, new TextEncodingDetector());
+        context.set(Parser.class, configuredParser);
+        context.set(EmbeddedDocumentExtractor.class, new TextOnlyEmbeddedDocumentExtractor(context));
 
         try {
             parser.parse(stream, handler, metadata, context);
